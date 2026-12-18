@@ -8,11 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSWindow.allowsAutomaticWindowTabbing = true
     BuildMainMenu()
-    OpenEmptyWindow()
-  }
-
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    return false
+    // Finder may already have delivered openFiles during launch.
+    if windowControllers.isEmpty {
+      OpenEmptyWindow()
+    }
   }
 
   func application(_ sender: NSApplication, openFiles filenames: [String]) {
@@ -75,6 +74,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     CurrentPDFWindowController()?.viewerController.ZoomOut(sender)
   }
 
+  @objc func Find(_ sender: Any?) {
+    CurrentPDFWindowController()?.viewerController.Find()
+  }
+
+  @objc func FindNext(_ sender: Any?) {
+    CurrentPDFWindowController()?.viewerController.FindNext()
+  }
+
+  @objc func CheckSpellingInPDF(_ sender: Any?) {
+    CurrentPDFWindowController()?.viewerController.CheckSpellingInPDF()
+  }
+
+  @objc func RotatePage(_ sender: Any?) {
+    CurrentPDFWindowController()?.viewerController.RotatePage(sender)
+  }
+
   @objc func ToggleFullScreen(_ sender: Any?) {
     CurrentPDFWindowController()?.viewerController.ToggleFullScreen(sender)
   }
@@ -92,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func OpenPdf(url: URL,
                        asNewTab: Bool,
                        relativeTo relativeController: PDFWindowController?) {
-    let existingWindow = relativeController?.window ?? NSApp.keyWindow
+    let existingWindow = relativeController?.window
     let controller = MakeWindowController()
 
     controller.showWindow(nil)
@@ -121,6 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self?.OpenPdf(url: url, asNewTab: true, relativeTo: sourceController)
     }
 
+    controller.viewerController.onRenamed = { [weak self] oldURL, newURL in
+      for openWindow in self?.windowControllers ?? [] {
+        openWindow.viewerController.DidRename(oldURL, to: newURL)
+      }
+    }
+
     windowControllers.append(controller)
     return controller
   }
@@ -146,7 +167,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func RemoveWindowController(_ controller: PDFWindowController) {
+    let hadPDF = controller.viewerController.hasDocument
     windowControllers.removeAll { $0 === controller }
+    guard hadPDF || windowControllers.isEmpty else { return }
+
+    // Count documents, including background tabs and minimized windows.
+    // Give AppKit time to finish closing and delivering any new open events.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.windowControllers.contains(where: { $0.viewerController.hasDocument })
+      else { return }
+      NSApp.terminate(nil)
+    }
   }
 
   private func CurrentPDFWindowController() -> PDFWindowController? {
@@ -213,12 +244,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let editMenu = NSMenu(title: "Edit")
     editMenuItem.submenu = editMenu
 
+    editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
     editMenu.addItem(NSMenuItem(title: "Copy",
                                 action: #selector(NSText.copy(_:)),
                                 keyEquivalent: "c"))
+    editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
     editMenu.addItem(NSMenuItem(title: "Select All",
                                 action: #selector(NSText.selectAll(_:)),
                                 keyEquivalent: "a"))
+    editMenu.addItem(.separator())
+    editMenu.addItem(MakeMenuItem(title: "Find…", action: #selector(Find(_:)), keyEquivalent: "f"))
+    editMenu.addItem(MakeMenuItem(title: "Find Next", action: #selector(FindNext(_:)), keyEquivalent: "g"))
+    editMenu.addItem(.separator())
+    editMenu.addItem(MakeMenuItem(title: "Check Spelling in PDF",
+                                  action: #selector(CheckSpellingInPDF(_:)), keyEquivalent: ""))
   }
 
   private func BuildViewMenu(_ mainMenu: NSMenu) {
@@ -240,8 +279,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     viewMenu.addItem(MakeMenuItem(title: "Night View",
                                   action: #selector(ToggleNightView(_:)),
                                   keyEquivalent: "n"))
-    viewMenu.addItem(MakeMenuItem(title: "Enter Full Screen",
+    viewMenu.addItem(MakeMenuItem(title: "Rotate Page 90° Clockwise",
+                                  action: #selector(RotatePage(_:)), keyEquivalent: ""))
+    viewMenu.addItem(MakeMenuItem(title: "Toggle Full Screen",
                                   action: #selector(ToggleFullScreen(_:)),
-                                  keyEquivalent: "f"))
+                                  keyEquivalent: ""))
   }
 }

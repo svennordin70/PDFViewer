@@ -1,54 +1,33 @@
-# PDFViewer v0.2
+# PDFViewer v0.3
 
-A small native macOS PDF viewer built with Swift, AppKit, and PDFKit.  It targets macOS 14+ and builds from the command line without an Xcode project.
+Native Swift, AppKit and PDFKit viewer for macOS 14 and later. This is the source release based on v0.2. Keep it in its own folder so the build leaves your previous app alone.
 
-## Build
+## Build and run
+
+With Xcode Command Line Tools installed, open Terminal in the extracted folder and run
 
 ```bash
-cd PDFViewer
-./build.sh
-open PDFViewer.app
+./test.sh && ./build.sh && open PDFViewer.app
 ```
 
-## Features included
+The tests type-check the application and icon generator on macOS, then check search navigation, rotation, filename handling and collision protection using temporary files. The build script recreates PDFViewer.app inside this folder. Quit the old version before opening the new build.
 
-- Native PDF display via PDFKit
-- File > Open and File > Close
-- Native macOS window tabbing for multiple PDFs
-- Drag a PDF onto an open PDFViewer window to open it as a new tab
-- Sidebar outline, visible by default
-- Sidebar toggle toolbar button
-- Search field in toolbar
-- Search results displayed in sidebar, with sidebar shown automatically
-- Search result navigation and selection
-- Zoom in/out toolbar buttons
-- Full screen toolbar button
-- Text selection focus button; selected PDF text can be copied with Command-C
-- Vertical scrolling and horizontal scrolling when PDFKit needs it
-- Remembered window frame after first close/reopen
-- Settings window for night view and colors
-- Night view defaults:
-  - text: `#92D050`
-  - background: `#423F44`
-- Generated app icon: black background with green `P`
+## Changes
 
-## Night view implementation note
+- **⌘F** focuses Find and selects the query. Search updates as you type. **⌘G** and Return in Find advance from the selected match and wrap to the first. Clicking a sidebar result changes where Find Next continues.
+- **View > Toggle Full Screen** has no keyboard shortcut. The toolbar button is still available.
+- **Night View** uses a black vertical scrollbar thumb on a light gray track in the document and sidebar. Switching back restores the native scrollers. The night filter applies to the PDF content, including images.
+- The header below the toolbar keeps the filename, **Page X of Y**, clockwise rotation and Find visible together. Long names truncate in the middle. Native tabs retain their names.
+- Click the filename or pencil to edit. The name is selected up to the extension. **Return renames the file on disk** in its current folder. Escape or leaving the field cancels. The original PDF extension is preserved. Existing names are refused, including changes of case alone on case-insensitive volumes.
+- Click the rotation arrow beside the counter or choose **View > Rotate Page 90° Clockwise**. Four clicks restore the initial orientation. Rotation affects the current page in the open tab only. Reopening the file restores the original orientation.
+- **Edit > Check Spelling in PDF** or **Spelling** in the sidebar checks selectable text with the macOS spell checker. Select a result to jump to the word. Suggested spellings appear when available. Switching sidebar modes stops the scan. Image-only pages need OCR first. PDF text is read-only. The search and rename fields have spelling underlines with automatic correction disabled.
+- Closing the final PDF quits the app even with Settings or an empty viewer open.
 
-Night view uses Core Image filters on the PDFKit view:
+## Quick interface checks
 
-1. `CIColorInvert`
-2. `CIFalseColor`
-
-That keeps PDF geometry/font rendering in PDFKit while presenting the page with darker/lighter colors.  The original `PDFDocument` remains unchanged and is still used for outline, search, and text copy.
-
-## v0.2 build fix
-
-- `build.sh` now compiles the AppKit-based icon generator with `swiftc -framework AppKit` instead of running it through the Swift interpreter/JIT.
-- `build.sh` uses `xcrun --sdk macosx swiftc` when available, which is the normal path on macOS with Xcode Command Line Tools installed.
-
-## Known v0.2 limitations
-
-- The night-view color transform is display-only and applies visually to all rendered PDF content, including images.
-- Search uses PDFKit's synchronous search API, which is fine for normal documents but may pause briefly on very large PDFs.
-- Search centering uses PDFKit navigation plus a best-effort visible-rect adjustment.
-- This project was prepared as source code here; the `.app` must be built on macOS because it depends on AppKit/PDFKit.
+1. Open two PDFs, one with a long name and several pages containing the same word. Use ⌘F and ⌘G, click a middle result, then advance through the end. Check the selected row, page counter and visible match.
+2. Scroll, zoom and follow an outline link. Rotate one page four times, then rotate once and reopen the PDF to check its original orientation.
+3. Toggle Night View with ⌘N. Drag the vertical thumb, then switch back. Try both the document and sidebar.
+4. On a disposable file, try Escape, then an existing name, then a new name. Verify the name in Finder and in any duplicate tabs.
+5. Check Spelling on a text PDF and an image-only PDF. Return to Search and continue with ⌘G.
+6. Leave Settings open. Close one PDF and verify the other stays open. Close the final PDF and verify the app quits.

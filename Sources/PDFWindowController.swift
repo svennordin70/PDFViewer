@@ -8,10 +8,12 @@ final class PDFWindowController: NSWindowController, NSWindowDelegate {
 
   convenience init() {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered,
                           defer: false)
     window.title = "PDFViewer"
+    window.titleVisibility = .hidden
+    window.contentMinSize = NSSize(width: 600, height: 340)
     window.tabbingMode = .preferred
     window.tabbingIdentifier = "PDFViewerDocument"
     window.collectionBehavior.insert(.fullScreenPrimary)

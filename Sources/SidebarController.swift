@@ -9,7 +9,7 @@ final class SidebarController: NSViewController,
   var onOutlineSelected: ((PDFOutline) -> Void)?
   var onSearchSelected: ((SearchHit) -> Void)?
 
-  private let modeControl = NSSegmentedControl(labels: ["Outline", "Search"],
+  private let modeControl = NSSegmentedControl(labels: ["Outline", "Search", "Spelling"],
                                                trackingMode: .selectOne,
                                                target: nil,
                                                action: nil)
@@ -21,6 +21,23 @@ final class SidebarController: NSViewController,
 
   private var outlineRoot: PDFOutline?
   private var searchHits: [SearchHit] = []
+  private var spellingHits: [SearchHit] = []
+  private var displayedHits: [SearchHit] {
+    modeControl.selectedSegment == 2 ? spellingHits : searchHits
+  }
+  private var selectedMatch = -1
+  private var updatingSelection = false
+  private weak var document: PDFDocument?
+  private var spellingRun = 0
+  private var spellingStatus = ""
+  private var checkedText = false
+  private let outlineScrolling = NightScrolling()
+  private let resultScrolling = NightScrolling()
+
+  func SetNightScrolling(_ enabled: Bool) {
+    outlineScrolling.update(outlineScrollView, enabled: enabled)
+    resultScrolling.update(searchScrollView, enabled: enabled)
+  }
 
   override func loadView() {
     view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
@@ -28,6 +45,12 @@ final class SidebarController: NSViewController,
   }
 
   func Load(document: PDFDocument?) {
+    self.document = document
+    spellingRun += 1
+    spellingHits.removeAll()
+    searchHits.removeAll()
+    selectedMatch = -1
+    ShowOutline()
     outlineRoot = document?.outlineRoot
     outlineView.reloadData()
     outlineView.expandItem(nil, expandChildren: false)
@@ -36,9 +59,58 @@ final class SidebarController: NSViewController,
 
   func ShowSearchResults(_ hits: [SearchHit]) {
     searchHits = hits
-    searchTableView.reloadData()
+    selectedMatch = -1
     modeControl.selectedSegment = 1
     ShowSelectedMode()
+    SelectNextMatch()
+  }
+
+  func SelectNextMatch() {
+    if modeControl.selectedSegment != 1 {
+      modeControl.selectedSegment = 1
+      ShowSelectedMode()
+    }
+    guard let row = DocumentActions.nextMatch(after: selectedMatch, count: searchHits.count) else {
+      return
+    }
+    selectedMatch = row
+    HighlightMatch()
+    onSearchSelected?(searchHits[row])
+  }
+
+  private func HighlightMatch() {
+    guard searchHits.indices.contains(selectedMatch) else { return }
+    updatingSelection = true
+    searchTableView.selectRowIndexes(IndexSet(integer: selectedMatch), byExtendingSelection: false)
+    searchTableView.scrollRowToVisible(selectedMatch)
+    updatingSelection = false
+  }
+
+  func CheckSpelling() {
+    modeControl.selectedSegment = 2
+    ShowSelectedMode()
+  }
+
+  // Process one page per main queue turn. Switching modes cancels outstanding work.
+  private func CheckPage(_ index: Int, run: Int) {
+    guard run == spellingRun, let document else { return }
+    guard index < document.pageCount else {
+      spellingStatus = checkedText ? "No spelling issues found." : "No selectable text to check."
+      UpdateEmptyLabel()
+      return
+    }
+    spellingStatus = "Checking page \(index + 1) of \(document.pageCount)…"
+    if let page = document.page(at: index), let text = page.string,
+       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      checkedText = true
+      let hits = PDFSpelling.hits(on: page, index: index, text: text)
+      if !hits.isEmpty {
+        spellingHits.append(contentsOf: hits)
+        searchTableView.noteNumberOfRowsChanged()
+      }
+    }
+    UpdateEmptyLabel()
+    DispatchQueue.main.async { [weak self] in self?.CheckPage(index + 1, run: run) }
   }
 
   func ShowOutline() {
@@ -138,16 +210,37 @@ final class SidebarController: NSViewController,
   }
 
   private func ShowSelectedMode() {
+    spellingRun += 1
     let showOutline = modeControl.selectedSegment == 0
+    if modeControl.selectedSegment == 2 {
+      spellingHits.removeAll()
+      checkedText = false
+      spellingStatus = document == nil ? "Open a PDF to check spelling." : "Checking spelling…"
+      let run = spellingRun
+      DispatchQueue.main.async { [weak self] in self?.CheckPage(0, run: run) }
+    }
+    updatingSelection = true
+    searchTableView.deselectAll(nil)
+    searchTableView.reloadData()
+    updatingSelection = false
+    if modeControl.selectedSegment == 1 { HighlightMatch() }
     outlineScrollView.isHidden = !showOutline
     searchScrollView.isHidden = showOutline
     UpdateEmptyLabel()
   }
 
   private func UpdateEmptyLabel() {
-    let showOutline = modeControl.selectedSegment == 0
-    let hasOutline = outlineRoot?.numberOfChildren ?? 0 > 0
-    emptyLabel.isHidden = !showOutline || hasOutline
+    switch modeControl.selectedSegment {
+    case 1:
+      emptyLabel.stringValue = "No matches."
+      emptyLabel.isHidden = !searchHits.isEmpty
+    case 2:
+      emptyLabel.stringValue = spellingStatus
+      emptyLabel.isHidden = !spellingHits.isEmpty
+    default:
+      emptyLabel.stringValue = document == nil ? "Open a PDF to see its outline." : "No outline."
+      emptyLabel.isHidden = (outlineRoot?.numberOfChildren ?? 0) > 0
+    }
   }
 
   func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -211,13 +304,13 @@ final class SidebarController: NSViewController,
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
-    return searchHits.count
+    return displayedHits.count
   }
 
   func tableView(_ tableView: NSTableView,
                  viewFor tableColumn: NSTableColumn?,
                  row: Int) -> NSView? {
-    guard row >= 0, row < searchHits.count else {
+    guard row >= 0, row < displayedHits.count else {
       return nil
     }
 
@@ -244,20 +337,22 @@ final class SidebarController: NSViewController,
       ])
     }
 
-    textField.stringValue = searchHits[row].displayText
+    textField.stringValue = displayedHits[row].displayText
+    cell.toolTip = textField.stringValue
     return cell
   }
 
   func tableViewSelectionDidChange(_ notification: Notification) {
-    guard notification.object as? NSTableView === searchTableView else {
+    guard !updatingSelection, notification.object as? NSTableView === searchTableView else {
       return
     }
 
     let row = searchTableView.selectedRow
-    guard row >= 0, row < searchHits.count else {
+    guard row >= 0, row < displayedHits.count else {
       return
     }
 
-    onSearchSelected?(searchHits[row])
+    if modeControl.selectedSegment == 1 { selectedMatch = row }
+    onSearchSelected?(displayedHits[row])
   }
 }
